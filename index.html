@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>starmap by seguekpop</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<script data-goatcounter="https://seguekpop.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 <script src="https://d3js.org/d3.v7.min.js"></script>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
@@ -1302,6 +1303,19 @@ function navPush(h) {
   if (!SIMPLE || navRestoring) return;
   if (location.hash.slice(1) === h) return;
   history.pushState(null, "", h ? "#" + h : location.pathname + location.search);
+  trackPick(h);
+}
+// 방문 분석: 사람이 직접 고른 곡·가수·앨범만 이벤트로 (뒤로가기 복원·같은 화면 반복은 navPush 에서 걸러짐)
+function trackPick(h) {
+  const gc = window.goatcounter;
+  if (!h || !gc || typeof gc.count !== "function") return;
+  const [kind, raw = ""] = h.split(/=(.*)/s);
+  const v = decodeURIComponent(raw);
+  let label = null;
+  if (kind === "song") { const n = NODE_BY_ID.get(+v); if (n) label = `song: ${n.label} (${n.artist})`; }
+  else if (kind === "artist") label = `artist: ${v}`;
+  else if (kind === "album") { const i = v.indexOf("|"); label = `album: ${v.slice(i + 1)} (${v.slice(0, i)})`; }
+  if (label) gc.count({ path: label, title: label, event: true });
 }
 function overviewView() {
   clearHighlight();
