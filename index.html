@@ -249,8 +249,12 @@ body.simple #search-suggestions {
   border-radius:12px; background:rgba(18,18,36,0.97);
 }
 /* 이름표는 곡을 골랐을 때 강조된 곡에만 (전체 보기에서는 점과 선만) */
-body.simple .node text { opacity:0; transition:opacity 0.2s; }
-body.simple.zoomed .node text { opacity:1; }   /* 확대하면 모든 곡 이름 (곡을 고른 상태에서는 강조된 곡만) */
+/* 이름표: 필요 없을 때는 문서에서 뺀다(display:none). 투명도 0 으로만 숨기면 수백 개를 계속 계산해서 PC 에서 느려짐.
+   확대하면 모든 곡 이름. 곡을 골랐을 때: .lbl(관련 곡)은 항상 보이고 .off(관련 없는 곡)는 안 보임 */
+body.simple .node text { display:none; }
+body.simple.zoomed .node text, body.simple .node.lbl text { display:inline; }
+body.simple .node.off text { display:none !important; }
+body.simple.moving .node:not(.lbl) text { display:none !important; }   /* (설정 시) 화면을 움직이는 동안 */
 /* 곡 카드 */
 body.simple #ranking { padding-top:14px; }
 /* PC: 기본 280px 은 폰 카드보다 좁아서 제목이 여러 줄로 꺾임 → 넓히고 글자도 살짝 키움 (폰은 아래 @media 에서 전체 폭) */
@@ -307,7 +311,10 @@ body.simple {
 }
 body.simple #canvas { position:relative; z-index:1; background:transparent; }
 /* 별: 테두리 없이 빛 번짐 */
-body.simple .node circle.dot { stroke:none; filter:url(#star-glow); transition:opacity .45s ease; }
+body.simple .node circle.dot { stroke:none; transition:opacity .45s ease; }
+/* 별 빛: 블러 필터(별마다 매 프레임 계산) 대신 가수 색 둥근 그라데이션 원(후광). 흐려진 별은 후광 없음 */
+body.simple .node circle.halo { pointer-events:none; }
+body.simple .node.off circle.halo { display:none; }
 body.simple .node:hover circle.dot { stroke:none; }
 body.simple .node circle.dot.dim { filter:none; }   /* 흐려진 별은 번짐 없이 */
 body.simple .node text {
@@ -553,7 +560,8 @@ function styleLinksBase(sel) {
 const DIM_OPACITY = SIMPLE ? 0.07 : 0.12;          // 강조할 때 나머지 곡
 const HILITE_LINK = SIMPLE ? "#fff1c9" : "#FFD700"; // 강조한 곡의 연결선
 
-// 밤하늘: 별 빛 번짐 / 선 빛 번짐 필터
+// 밤하늘: 선 빛 번짐 필터 + 별 후광 그라데이션
+const HALO_ID = new Map();
 if (SIMPLE) {
   const defs = d3.select("#canvas").insert("defs", ":first-child");
   const glow = (id, sd, pad) => {
@@ -564,8 +572,14 @@ if (SIMPLE) {
     m.append("feMergeNode").attr("in", "b");
     m.append("feMergeNode").attr("in", "SourceGraphic");
   };
-  glow("star-glow", 3.2, 150);
   glow("line-glow", 1.6, 20);
+  // 별 후광: 색마다 그라데이션 하나 (가운데 진하고 바깥으로 투명)
+  [...new Set(RAW_NODES.map(n => n.color))].forEach((c, i) => {
+    const gr = defs.append("radialGradient").attr("id", "halo" + i);
+    gr.append("stop").attr("offset", "0%").attr("stop-color", c).attr("stop-opacity", 0.55);
+    gr.append("stop").attr("offset", "100%").attr("stop-color", c).attr("stop-opacity", 0);
+    HALO_ID.set(c, "halo" + i);
+  });
 }
 // 밤하늘: 선택한 곡의 빛나는 선은 양 끝 별 색으로 그라데이션
 let gradLinks = [];
@@ -618,9 +632,17 @@ function updateZoomLabels(k) {
   if (!SIMPLE) return;
   document.body.classList.toggle("zoomed", k >= fitScale * LABEL_ZOOM);
 }
+// (설정) 화면을 움직이는 동안 이름표를 잠깐 빼고, 멈추면 0.15초 뒤 다시 보여줌
+const HIDE_LABELS_WHILE_MOVING = true;
+let movingTimer = null;
 const zoom = d3.zoom().scaleExtent([0.15, 6]).on("zoom", e => {
   g.attr("transform", e.transform);
   updateZoomLabels(e.transform.k);
+  if (SIMPLE && HIDE_LABELS_WHILE_MOVING) {
+    document.body.classList.add("moving");
+    clearTimeout(movingTimer);
+    movingTimer = setTimeout(() => document.body.classList.remove("moving"), 150);
+  }
 });
 svg.call(zoom);
 
@@ -701,6 +723,7 @@ function update(nodes, edges) {
         // 터치 기기는 노드 끌기를 끈다: 손가락이 노드에 걸려도 두 손가락 확대·축소가 되도록
         if (!IS_TOUCH) ng.call(drag(simulation));
         ng.append("circle").attr("class", "hit");   // 보이지 않는 넓은 터치 영역
+        if (SIMPLE) ng.append("circle").attr("class", "halo");
         ng.append("circle").attr("class", "dot");
         ng.append("text").attr("text-anchor", "middle");
         return ng;
@@ -711,6 +734,9 @@ function update(nodes, edges) {
   nodeSel.select("circle.dot")
     .attr("r", d => d.size)
     .attr("fill", d => d.color);
+  if (SIMPLE) nodeSel.select("circle.halo")
+    .attr("r", d => d.size * 2.4)
+    .attr("fill", d => `url(#${HALO_ID.get(d.color)})`);
 
   nodeSel
     .on("mouseover", (event, d) => {
@@ -761,6 +787,7 @@ function highlightNode(d, nodes, edges) {
     highlighted = null;
     nodeSel.select("circle.dot").attr("opacity", 1).classed("dim", false).style("stroke", null).style("stroke-width", null);
     nodeSel.select("text").style("opacity", null);
+    nodeSel.classed("lbl", false).classed("off", false);
     nodeSel.selectAll("circle.ring").remove();
     styleLinksBase(linkSel);
     rankingPanel.style.display = "none";
@@ -829,6 +856,7 @@ function highlightNode(d, nodes, edges) {
     .style("stroke", n => (!SIMPLE && n.id === d.id) ? "white" : null)
     .style("stroke-width", n => (!SIMPLE && n.id === d.id) ? "2.5px" : null);
   nodeSel.select("text").style("opacity", n => connectedIds.has(n.id) ? 1 : 0);
+  nodeSel.classed("lbl", n => connectedIds.has(n.id)).classed("off", n => !connectedIds.has(n.id));
   nodeSel.filter(n => connectedIds.has(n.id)).raise();
   // 심플(밤하늘): 선택한 별 주위에 숨 쉬는 링
   nodeSel.selectAll("circle.ring").remove();
@@ -1067,6 +1095,7 @@ function applyFilters() {
     } else {
       nodeSel.select("circle.dot").attr("opacity", 1).classed("dim", false).style("stroke", null).style("stroke-width", null);
       nodeSel.select("text").style("opacity", null);
+      nodeSel.classed("lbl", false).classed("off", false);
       styleLinksBase(linkSel);
       rankingPanel.style.display = "none";
     }
@@ -1097,6 +1126,7 @@ function clearHighlight() {
   if (nodeSel) {
     nodeSel.select("circle.dot").attr("opacity", 1).classed("dim", false).style("stroke", null).style("stroke-width", null);
     nodeSel.select("text").style("opacity", null);
+    nodeSel.classed("lbl", false).classed("off", false);
     nodeSel.selectAll("circle.ring").remove();
   }
   if (linkSel) styleLinksBase(linkSel);
@@ -1364,6 +1394,7 @@ function pickGroup(ids, key, title, sub, listNodes, searchText) {
     .classed("dim", n => !ids.has(n.id))
     .style("stroke", null).style("stroke-width", null);
   nodeSel.select("text").style("opacity", n => ids.has(n.id) ? null : 0);
+  nodeSel.classed("lbl", false).classed("off", n => !ids.has(n.id));
   nodeSel.filter(n => ids.has(n.id)).raise();
   linkSel.attr("stroke-opacity", e => {
     const s = e.source?.id ?? e.source, t = e.target?.id ?? e.target;
@@ -1448,8 +1479,8 @@ if (SIMPLE) {
   searchClear.addEventListener("click", backToOverview);
 }
 if (START_FULL) {
-  // 빈 곳을 누르면 강조 해제 → 전체 보기
-  // 빈 곳 한 번 탭: 선택 해제 → 전체 보기 (두 번 탭과 구분하려고 잠깐 기다림)
+  // 빈 곳 한 번 탭: 선택만 해제하고 화면(위치·확대)은 그대로 — 근처를 이어서 둘러보도록.
+  // 전체 보기로 돌아가기는 두 번 탭 또는 카드/검색 ✕. (두 번 탭과 구분하려고 잠깐 기다림)
   let bgTapTimer = null;
   svg.on("click.overview", ev => {
     if (ev.target !== svg.node() || highlighted == null) return;
@@ -1458,7 +1489,6 @@ if (START_FULL) {
       clearHighlight();
       rankingPanel.style.display = "none";
       if (SIMPLE) { searchInput.value = ""; searchClear.style.display = "none"; }
-      fitView();
       navPush("");
     }, 260);
   });
